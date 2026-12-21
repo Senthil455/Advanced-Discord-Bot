@@ -206,6 +206,29 @@ test("api-runtime: private routes require a session before accessing data or mut
 	assert.equal(h.configs.size, 0);
 });
 
+test("api-runtime: CORS reflects only allowlisted origins and sends no CORS headers when unset", async (t) => {
+	await t.test("unset CORS_ORIGIN does not reflect arbitrary origins", async (t) => {
+		const h = await harness(t, { env: { CORS_ORIGIN: "" } });
+		const response = await h.inject(ADMIN, "GET", "/api/guilds", undefined, { headers: { origin: "https://dashboard.example" } });
+		assert.equal(response.statusCode, 200);
+		assert.equal(response.headers["access-control-allow-origin"], undefined);
+	});
+	await t.test("configured origins are allowlisted and others are left without CORS headers", async (t) => {
+		const h = await harness(t, { env: { CORS_ORIGIN: "https://dashboard.example, https://admin.example" } });
+		const allowed = await h.inject(ADMIN, "GET", "/api/guilds", undefined, { headers: { origin: "https://dashboard.example" } });
+		assert.equal(allowed.statusCode, 200);
+		assert.equal(allowed.headers["access-control-allow-origin"], "https://dashboard.example");
+		assert.equal(allowed.headers["access-control-allow-credentials"], "true");
+		const blocked = await h.inject(ADMIN, "GET", "/api/guilds", undefined, { headers: { origin: "https://evil.example" } });
+		assert.equal(blocked.statusCode, 200);
+		assert.equal(blocked.headers["access-control-allow-origin"], undefined);
+		const preflight = await h.inject(null, "OPTIONS", "/api/guilds", undefined, {
+			headers: { origin: "https://admin.example", "access-control-request-method": "GET" },
+		});
+		assert.equal(preflight.headers["access-control-allow-origin"], "https://admin.example");
+	});
+});
+
 test("api-runtime: port validation rejects non-TCP ports before creating resources", async (t) => {
 	for (const port of ["-1", "1.5", "65536", "Infinity"]) {
 		await t.test(port, async (t) => {
