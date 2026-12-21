@@ -330,6 +330,22 @@ test("api-runtime: grants take effect and revoke cached access without a new log
 	assert.equal((await h.inject(MEMBER, "GET", `/api/guild/${GUILD}`)).statusCode, 403);
 });
 
+test("api-runtime: role managers cannot grant permissions they do not hold", async (t) => {
+	const h = await harness(t, { grants: [{ roleId: ROLE, permissions: ["roles.manage"] }] });
+	const route = `/api/guild/${GUILD}/roles/grants/${ROLE}`;
+	const escalation = await h.inject(MEMBER, "PUT", route, { permissions: ["roles.manage", "plugins.manage", "guild.configure"] });
+	assert.equal(escalation.statusCode, 403);
+	assert.equal(escalation.json().missingPermission, "grant-subset");
+	assert.deepEqual(await h.db.getGuildRoleGrants(GUILD), [{ roleId: ROLE, permissions: ["roles.manage"] }]);
+	// Re-granting what the caller already holds is still allowed.
+	assert.equal((await h.inject(MEMBER, "PUT", route, { permissions: ["roles.manage"] })).statusCode, 200);
+	assert.deepEqual(await h.db.getGuildRoleGrants(GUILD), [{ roleId: ROLE, permissions: ["roles.manage"] }]);
+	// The admin path keeps the full catalog.
+	const widened = ["roles.manage", "plugins.manage", "guild.configure"];
+	assert.equal((await h.inject(ADMIN, "PUT", route, { permissions: widened })).statusCode, 200);
+	assert.deepEqual((await h.db.getGuildRoleGrants(GUILD)).find((grant) => grant.roleId === ROLE).permissions, widened);
+});
+
 function registryEntry(overrides = {}) {
 	return { name: PLUGIN, npmPackage: PLUGIN, displayName: "Runtime", description: "Test plugin", author: "Tests", category: "utility", version: "2.0.0", permissions: ["db.read"], ...overrides };
 }
