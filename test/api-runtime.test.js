@@ -263,6 +263,24 @@ test("api-runtime: partial command edits do not silently remove restrictions or 
 	assert.equal((await h.db.getPluginConfig(GUILD, PLUGIN)).data.label, "saved");
 });
 
+test("api-runtime: per-command restrictions are rejected for plugins that do not enforce them", async (t) => {
+	const h = await harness(t);
+	const route = `/api/guild/${GUILD}/plugins/${PLUGIN}/commands/runtime`;
+	const plugin = h.pm.plugins.get(PLUGIN);
+	plugin.manifest.settings.commandPermissions = false;
+	const rejected = await h.inject(ADMIN, "PUT", route, { enabled: false, allowedRoles: [ROLE] });
+	assert.equal(rejected.statusCode, 400);
+	assert.match(rejected.json().error, /commandPermissions/);
+	assert.deepEqual((await h.db.getPluginConfig(GUILD, PLUGIN)).data, {}, "a rejected write must not be stored");
+	delete plugin.manifest.settings.commandPermissions;
+	assert.equal((await h.inject(ADMIN, "PUT", route, { enabled: false })).statusCode, 400);
+	// Plugins that opt in still round-trip restrictions.
+	plugin.manifest.settings.commandPermissions = true;
+	const accepted = await h.inject(ADMIN, "PUT", route, { enabled: false, allowedRoles: [ROLE] });
+	assert.equal(accepted.statusCode, 200);
+	assert.deepEqual(accepted.json().command, { enabled: false, allowedRoles: [ROLE] });
+});
+
 test("api-runtime: bulk config cannot bypass plugin-specific read or write grants", async (t) => {
 	const h = await harness(t, { grants: [{ roleId: ROLE, permissions: ["guild.view", "guild.configure"] }] });
 	await h.db.updatePluginConfig(GUILD, PLUGIN, { label: "private" });
