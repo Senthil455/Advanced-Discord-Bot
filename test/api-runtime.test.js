@@ -458,6 +458,31 @@ test("api-runtime: member actions reject query objects rather than forwarding Mo
 	assert.equal(writes, 0);
 });
 
+test("api-runtime: member actions reject unsafe fields even when an installed manifest declares them", async (t) => {
+	const h = await harness(t);
+	h.pm.setEnabledForGuild(GUILD, PLUGIN, true);
+	const page = h.pm.plugins.get(PLUGIN).manifest.webUi.memberPages[0];
+	page.view.actions.push(
+		{ id: "owner", label: "Owner", op: "set", field: "userId", value: ADMIN },
+		{ id: "proto", label: "Proto", op: "set", field: "__proto__", value: { admin: true } },
+		{ id: "dotted", label: "Dotted", op: "set", field: "profile.tier", value: "gold" },
+	);
+	const updates = [];
+	const modelName = `plugin_${PLUGIN}_Item`;
+	mongoose.models[modelName] = { async updateOne(scope, update) { updates.push(update); return { matchedCount: 1 }; } };
+	t.after(() => { delete mongoose.models[modelName]; });
+	for (const actionId of ["owner", "proto", "dotted"]) {
+		const response = await h.inject(MEMBER, "POST", `/api/me/guild/${GUILD}/plugins/${PLUGIN}/action`, { path: "/items", actionId, rowId: "row1" });
+		assert.equal(response.statusCode, 400, actionId);
+		assert.deepEqual(response.json(), { error: "blocked field" });
+	}
+	assert.equal(updates.length, 0, "no write may reach the model for a blocked field");
+	const safe = await h.inject(MEMBER, "POST", `/api/me/guild/${GUILD}/plugins/${PLUGIN}/action`, { path: "/items", actionId: "done", rowId: "row1" });
+	assert.equal(safe.statusCode, 200);
+	assert.deepEqual(safe.json(), { ok: true });
+	assert.deepEqual(updates, [{ $set: { done: true } }]);
+});
+
 test("api-runtime: OAuth rejects external return URLs and consumes state after login", async (t) => {
 	const h = await harness(t);
 	for (const redirect of ["https://outside.test", "//outside.test", "/\\outside.test", "/\n/outside.test"]) {

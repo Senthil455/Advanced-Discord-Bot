@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert");
 
-const { normalize, validateManifestV2 } = require("../core/manifest-schema");
+const { normalize, validateManifestV2, isUnsafeMemberField } = require("../core/manifest-schema");
 const PluginManager = require("../core/PluginManager").PluginManager;
 
 // ── manifest normalize ────────────────────────────────────────────────────
@@ -62,6 +62,42 @@ test("normalize keeps rendered spec (source + view + actions) and marks rendered
 		p.view.actions.map((a) => a.id),
 		["toggle", "del"],
 	);
+});
+
+test("normalize drops member set actions that target ownership, operator or prototype fields", () => {
+	for (const field of ["userId", "guildId", "_id", "id", "__v", "__proto__", "constructor", "prototype", "USERID", "profile.role", "$set", " ", "", null, 7]) {
+		assert.strictEqual(isUnsafeMemberField(field), true, String(field));
+	}
+	for (const field of ["done", "label", "count", "status"]) {
+		assert.strictEqual(isUnsafeMemberField(field), false, field);
+	}
+	const m = normalize({
+		manifestVersion: 2,
+		name: "x",
+		webUi: {
+			memberPages: [
+				{
+					path: "/me/todos",
+					label: "My To-Do",
+					source: { model: "todo" },
+					view: {
+						type: "list",
+						actions: [
+							{ id: "done", label: "Done", op: "set", field: "done", value: true },
+							{ id: "own", label: "Owner", op: "set", field: "userId", value: "someone" },
+							{ id: "guild", label: "Guild", op: "set", field: "guildId", value: "other-guild" },
+							{ id: "proto", label: "Proto", op: "set", field: "__proto__", value: {} },
+							{ id: "dotted", label: "Dotted", op: "set", field: "profile.role", value: "admin" },
+							{ id: "operator", label: "Operator", op: "set", field: "$rename", value: {} },
+							{ id: "del", label: "Delete", op: "delete" },
+						],
+					},
+				},
+			],
+		},
+	});
+	const [p] = m.webUi.memberPages;
+	assert.deepStrictEqual(p.view.actions.map((a) => a.id), ["done", "del"]);
 });
 
 test("normalize drops rendered spec with bad view.type", () => {
